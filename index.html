@@ -70,7 +70,7 @@ function pkMaps(){return twoP&&!NET.on?[PKEYS.p1,PKEYS.p2]:[PKEYS.solo,null]}
    방장 PC의 '온라인대결.py'가 이 파일을 내줄 때만 켜짐(파일로 열거나 GitHub에서는 꺼져 있음).
    방장 PC가 게임을 진행하고, 매 장면마다 [시간·양쪽 입력·난수 씨앗]을 상대 PC에 보냄 → 상대 PC도 똑같이 계산해 같은 화면이 나옴.
    상대 PC는 자기 키 입력만 방장에게 보냄. 둘 다 방향키 + A·S·D. */
-const NET={on:!!window.SAMGUK_ONLINE,role:null,live:false,ws:null,q:[],rk:{},rp:{},resc:false,n:0,bad:0,msg:'방장 PC에 접속하는 중…'};
+const NET={on:!!window.SAMGUK_ONLINE,role:null,live:false,ws:null,q:[],rk:{},rp:{},resc:false,n:0,bad:0,msg:'방장 PC에 접속하는 중…',links:(window.SAMGUK_ONLINE&&window.SAMGUK_ONLINE.addrs)||[],kicked:false,denied:false,peer:false};
 const netEnc=o=>Object.keys(o).filter(k=>o[k]),netDec=a=>{const o={};for(const k of a)o[k]=true;return o};
 function mulberry(a){return()=>{a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
 function netSend(o){if(NET.ws&&NET.ws.readyState===1)NET.ws.send(JSON.stringify(o))}
@@ -96,16 +96,21 @@ function netGuestStep(){   // 상대: 받은 장면을 순서대로 똑같이 �
 function netConnect(){
   const ws=new WebSocket('ws://'+location.host+'/ws');NET.ws=ws;
   const q=location.search,want=/guest/.test(q)?'guest':/host/.test(q)?'host':(/^(localhost|127\.0\.0\.1)$/.test(location.hostname)?'host':'guest');
-  ws.onopen=()=>netSend({t:'hello',want});
+  const tok=new URLSearchParams(location.search).get('t')||'';
+  ws.onopen=()=>netSend({t:'hello',want,tok});
   ws.onmessage=e=>{const m=JSON.parse(e.data);
     if(m.t==='f'){if(NET.role==='guest'&&NET.live)NET.q.push(m)}
     else if(m.t==='in'){if(NET.role!=='host')return;if(m.d===-1){NET.rk={};return}if(m.k==='esc'){if(m.d===1)NET.resc=true;return}
       if(m.d===1){if(!NET.rk[m.k])NET.rp[m.k]=true;NET.rk[m.k]=true}else delete NET.rk[m.k]}
-    else if(m.t==='role'){NET.role=m.role;NET.msg=m.role==='host'?'상대가 접속하기를 기다리는 중…':m.role==='guest'?'방장 PC를 기다리는 중…':'이미 두 사람이 접속해 있습니다'}
-    else if(m.t==='peer'){if(m.on){if(NET.role==='host'){const st={cur,chosen,field,tod};netSend({t:'begin',st});netBegin(st)}}
+    else if(m.t==='role'){NET.role=m.role;NET.msg=m.role==='host'?'상대가 접속하기를 기다리는 중…':m.role==='guest'?'방장 PC를 기다리는 중…':m.role==='denied'?'접속 링크가 맞지 않거나 만료되었습니다 — 방장에게 새 링크를 받으세요':'이미 두 사람이 접속해 있습니다';if(m.role==='denied')NET.denied=true;netBar()}
+    else if(m.t==='peer'){NET.peer=!!m.on;netBar();if(m.on){if(NET.role==='host'){const st={cur,chosen,field,tod};netSend({t:'begin',st});netBegin(st)}}
       else if(NET.live)netStop(NET.role==='host'?'상대 연결이 끊겼습니다 — 다시 접속하면 장수 선택부터 시작합니다':'방장 연결이 끊겼습니다 — 방장이 다시 열면 이어집니다')}
-    else if(m.t==='begin'&&NET.role==='guest')netBegin(m.st)};
-  ws.onclose=()=>{NET.ws=null;NET.role=null;netStop('방장 PC와 연결이 끊겼습니다 — 3초 뒤 다시 접속합니다');setTimeout(netConnect,3000)}}
+    else if(m.t==='begin'&&NET.role==='guest')netBegin(m.st);
+    else if(m.t==='links'){NET.links=m.addrs;netBar()}
+    else if(m.t==='kicked')NET.kicked=true};
+  ws.onclose=()=>{NET.ws=null;NET.role=null;netBar();
+    if(NET.denied||NET.kicked){netStop(NET.kicked?'방장이 연결을 끊었습니다 — 방장에게 새 링크를 받으세요':NET.msg);return}
+    netStop('방장 PC와 연결이 끊겼습니다 — 3초 뒤 다시 접속합니다');setTimeout(netConnect,3000)}}
 const GUEST_EXTRA={Enter:'a',Space:'a',Escape:'esc'};
 addEventListener('keydown',e=>{let hit=false;
   if(NET.on){ensureAudio();if(e.code==='KeyM'){e.preventDefault();if(!e.repeat)toggleMute();return}   // 온라인: 음소거는 각자 PC에서만
@@ -2067,12 +2072,39 @@ function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;
 function drawNet(){   // 온라인 안내(대기 화면·내 자리 표시)
   if(!NET.live){ctx.fillStyle='rgba(10,5,5,.78)';ctx.fillRect(0,0,VW,VH);panel(VW/2-330,150,660,240);
     txt('온라인 대결 (같은 기관 망)',VW/2,190,26,GOLD,'center',900,0,SERIF);txt(NET.msg,VW/2,236,16,'#fff','center',800);
-    if(NET.role==='host'){txt('상대 PC의 브라우저 주소창에 아래 주소를 입력하게 하세요',VW/2,276,14,'#d9c49a','center',700);
-      (window.SAMGUK_ONLINE.addrs||[]).slice(0,3).forEach((a,i)=>txt(a,VW/2,306+i*26,20,'#9be37a','center',900))}
+    if(NET.role==='host'){txt('상대에게 아래 링크를 보내 주세요 (우측 상단 「방장 조작」에서 새 링크도 만들 수 있음)',VW/2,276,13,'#d9c49a','center',700);
+      NET.links.slice(0,3).forEach((a,i)=>txt(a,VW/2,306+i*26,16,'#9be37a','center',900))}
     else txt('조작: 방향키 이동 · A·S·D 공격 · Enter 결정 · M 소리',VW/2,290,14,'#d9c49a','center',700);
     txt('조작: 둘 다 방향키 + A·S·D (방장=1P 파랑, 상대=2P 빨강)',VW/2,372,12,'rgba(255,255,255,.7)','center',700);return}
   const me=NET.role==='host';txt('온라인 · 나는 '+(me?'1P (방장)':'2P'),VW/2,scene==='fight'?100:14,12,me?'#7fc4ff':'#ff9a8a','center',900,3);
   if(NET.bad)txt('화면 어긋남 '+NET.bad+'회 — 다음 판부터 맞춰집니다',VW/2,scene==='fight'?116:30,11,'#ffb070','center',700,3)}
+function netBar(){   // 방장 전용 조작판(우측 상단, HTML). 접힌 상태가 기본이라 전투 화면을 가리지 않음
+  if(!NET.on)return;
+  let bar=document.getElementById('netbar');
+  if(!bar){
+    bar=document.createElement('div');bar.id='netbar';
+    bar.style.cssText='position:fixed;right:8px;top:8px;z-index:50;display:none;width:330px;box-sizing:border-box;padding:6px 8px;background:rgba(20,10,8,.9);border:1px solid #b08a4a;border-radius:8px;font:13px/1.4 system-ui,sans-serif;color:#fff';
+    bar.innerHTML='<button id="netbtn" style="width:100%;text-align:left;font:inherit;font-weight:700">방장 조작 ▾</button>'+
+      '<div id="netbody" style="display:none;margin-top:6px">'+
+      '<input id="netlink" readonly style="width:100%;box-sizing:border-box;font-size:12px;padding:3px">'+
+      '<div id="netstate" style="margin:4px 0;font-size:12px;color:#d9c49a"></div>'+
+      '<div style="display:flex;gap:6px;flex-wrap:wrap">'+
+      '<button id="netcopy" style="flex:1">링크 복사</button>'+
+      '<button id="netkick" style="flex:1">상대 내보내기</button>'+
+      '<button id="netnew" style="flex:1;background:#7a2a20;color:#fff">전체 강제 종료·새 링크</button></div></div>';
+    document.body.appendChild(bar);
+    const body=bar.querySelector('#netbody'),inp=bar.querySelector('#netlink');
+    bar.querySelector('#netbtn').onclick=function(){body.style.display=body.style.display==='none'?'block':'none';this.blur()};
+    inp.onclick=function(){this.select()};
+    bar.querySelector('#netcopy').onclick=function(){inp.select();try{document.execCommand('copy')}catch(err){}this.blur();const b=this;b.textContent='복사됨';setTimeout(()=>{b.textContent='링크 복사'},1200)};
+    bar.querySelector('#netkick').onclick=function(){this.blur();if(confirm('상대를 내보냅니다. 상대는 같은 링크로 다시 들어올 수 있습니다. 계속할까요?'))netSend({t:'kick'})};
+    bar.querySelector('#netnew').onclick=function(){this.blur();if(confirm('상대를 내보내고 옛 링크를 쓸 수 없게 합니다. 새 링크를 줘야 다시 들어올 수 있습니다. 계속할까요?'))netSend({t:'newlink'})};
+  }
+  bar.style.display=NET.role==='host'?'block':'none';
+  bar.querySelector('#netlink').value=NET.links[0]||'';
+  bar.querySelector('#netlink').title=NET.links.join('\n');
+  bar.querySelector('#netstate').textContent=(NET.peer?'상대 접속 중':'상대 기다리는 중')+(NET.links.length>1?' · 주소가 여러 개면 맨 위 것을 쓰세요':'');
+}
 if(NET.on)netConnect();
 requestAnimationFrame(frame);
 </script>
